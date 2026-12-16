@@ -1,0 +1,57 @@
+name: cloud-map corrected image diagnostic
+on:
+  push:
+    branches: ['tmp/ci-*']
+permissions:
+  contents: read
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            machine: Advanced Micro Devices X86-64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: AArch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build, inspect and run complete image
+        env:
+          ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          set -eu
+          docker buildx build --platform "linux/$ARCH" --load -t cloud-map-diagnostic .
+          test "$(docker image inspect cloud-map-diagnostic --format '{{.Os}}/{{.Architecture}}')" = "linux/$ARCH"
+          container=$(docker create --platform "linux/$ARCH" cloud-map-diagnostic)
+          docker cp "$container:/manager" ./manager-image
+          docker rm "$container"
+          readelf -h ./manager-image | tee elf-header.txt
+          grep -F "$MACHINE" elf-header.txt
+          docker run --rm --platform "linux/$ARCH" cloud-map-diagnostic --help
+  legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build with legacy builder defaults and explicit arm64
+        run: |
+          set -eu
+          export DOCKER_BUILDKIT=0
+          docker build --target builder -t cloud-map-legacy-default .
+          container=$(docker create cloud-map-legacy-default)
+          docker cp "$container:/workspace/manager" ./manager-default
+          docker rm "$container"
+          readelf -h ./manager-default | tee default-header.txt
+          grep -F 'Advanced Micro Devices X86-64' default-header.txt
+          docker build --target builder --build-arg TARGETARCH=arm64 -t cloud-map-legacy-arm64 .
+          container=$(docker create cloud-map-legacy-arm64)
+          docker cp "$container:/workspace/manager" ./manager-arm64
+          docker rm "$container"
+          readelf -h ./manager-arm64 | tee arm64-header.txt
+          grep -F 'AArch64' arm64-header.txt

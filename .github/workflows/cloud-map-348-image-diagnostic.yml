@@ -1,0 +1,37 @@
+name: cloud-map full image diagnostic
+on:
+  push:
+    branches: ['tmp/ci-*']
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: docker/setup-qemu-action@68827325e0b33c7199eb31dd4e31fbe9023e06e3
+        with:
+          platforms: arm64
+      - name: Build and inspect the complete image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          docker buildx build --platform "linux/$ARCH" --load -t "cloud-map-diagnostic:$ARCH" .
+          actual=$(docker image inspect "cloud-map-diagnostic:$ARCH" --format '{{.Os}}/{{.Architecture}}')
+          test "$actual" = "linux/$ARCH"
+          container=$(docker create --platform "linux/$ARCH" "cloud-map-diagnostic:$ARCH")
+          docker cp "$container:/manager" ./manager-image
+          docker rm "$container"
+          readelf -h ./manager-image > elf-header.txt
+          cat elf-header.txt
+          case "$ARCH" in
+            amd64) grep -q 'Advanced Micro Devices X86-64' elf-header.txt ;;
+            arm64) grep -q 'AArch64' elf-header.txt ;;
+          esac
+          docker run --rm --platform "linux/$ARCH" "cloud-map-diagnostic:$ARCH" --help
